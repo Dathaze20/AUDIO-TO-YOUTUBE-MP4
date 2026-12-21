@@ -12,6 +12,16 @@ YouTube doesn't accept bare audio files. If you record a podcast, produce a musi
 
 ---
 
+## Quick Start
+
+1. Open the [live app](https://dathaze20.github.io/AUDIO-TO-YOUTUBE-MP4/).
+2. Tap **1. Cover Image** and pick a JPG, PNG, or WebP.
+3. Tap **2. Audio File** and pick your MP3, WAV, OGG, AAC, or M4A.
+4. Tap **Create Video**.
+5. Keep the tab open while it converts. The finished video downloads automatically when it's done — nothing else to tap.
+
+---
+
 ## Features
 
 ### Audio & Video
@@ -23,7 +33,7 @@ YouTube doesn't accept bare audio files. If you record a podcast, produce a musi
 - Both formats upload directly to YouTube
 
 ### Mobile & Interruption Handling
-- Designed and tested on **Android Chrome** (Samsung Galaxy A16)
+- Designed and tested on **Android Chrome** (Samsung Galaxy A16 and A17)
 - When the tab becomes hidden (app switch, screen lock), the app **attempts** to pause recording and resume when you return. Brief interruptions typically resume successfully; a long phone call or a system resource event may terminate the recording, in which case a retry is required.
 - Requests a **Screen Wake Lock** to try to keep the display on during conversion so Android is less likely to suspend the tab
 - **Live progress bar** with elapsed/total time in `M:SS` format, updating every 200 ms
