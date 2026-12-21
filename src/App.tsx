@@ -47,37 +47,93 @@ const App: React.FC = () => {
   const drawFnRef = useRef<(() => void) | null>(null);
   const isPausedRef = useRef(false);
 
+  // Set immediately before every intentional MediaRecorder.stop() call, so
+  // the recorder's onstop handler can tell "the audio finished naturally" and
+  // "the user cancelled" apart from an unsolicited stop (a track ending on
+  // its own, the OS tearing down the media pipeline during a call, etc).
+  // Without this, any unexpected stop was indistinguishable from a genuine
+  // completion and got auto-downloaded and reported as "Video Saved."
+  const stopReasonRef = useRef<'natural' | 'cancelled' | null>(null);
+  // Prevents two overlapping resume attempts (e.g. a second interruption
+  // arriving while the first resume is still in flight) from both trying to
+  // resume the AudioContext/recorder/render loop at once.
+  const resumeInFlightRef = useRef(false);
+  const [needsManualResume, setNeedsManualResume] = useState(false);
+
+  // Resumes AudioContext, MediaRecorder, audio playback, and the render
+  // loop after an interruption - shared by the automatic visibilitychange
+  // path and the manual "Resume" button so there is exactly one resume
+  // implementation to keep correct. Never creates a new MediaRecorder and
+  // never starts a second render loop; it only resumes what already exists.
+  const attemptResume = useCallback(async () => {
+    if (resumeInFlightRef.current) return;
+    resumeInFlightRef.current = true;
+    try {
+      // Once a MediaRecorder reaches 'inactive' it can never be resumed or
+      // restarted - that is permanent per the spec. Continuing would mean
+      // either silently losing the rest of the audio or fabricating a second
+      // recording and splicing it in, which is not a safe operation. Go
+      // straight to the same clear failure screen used for any other
+      // conversion failure, rather than leaving a "Resume" button up that
+      // would just fail the same way forever.
+      if (recorderRef.current && recorderRef.current.state === 'inactive') {
+        isPausedRef.current = false;
+        setNeedsManualResume(false);
+        vibrate([100, 50, 100]);
+        setConversionState({
+          status: ConversionStatus.ERROR, progress: 0,
+          message: 'Recording stopped while the app was in the background and cannot be resumed. Please start again.'
+        });
+        return;
+      }
+      if ('wakeLock' in navigator) {
+        try { wakeLockRef.current = await navigator.wakeLock.request('screen'); } catch {}
+      }
+      if (audioContextRef.current?.state === 'suspended') {
+        await audioContextRef.current.resume();
+      }
+      if (recorderRef.current?.state === 'paused') recorderRef.current.resume();
+      if (audioRef.current) {
+        await audioRef.current.play();
+      }
+      isPausedRef.current = false;
+      setNeedsManualResume(false);
+      if (drawFnRef.current) drawFnRef.current();
+    } catch {
+      // Could not resume automatically - a permanently-dead recorder (see
+      // above), the browser blocking programmatic playback after a long
+      // background period, or the AudioContext refusing to resume. Keep the
+      // paused UI up and offer a manual retry rather than silently failing
+      // or pretending the conversion is still progressing.
+      setNeedsManualResume(true);
+    } finally {
+      resumeInFlightRef.current = false;
+    }
+  }, []);
+
   // Pause/resume conversion when the tab loses/regains visibility (phone calls, app switching)
   useEffect(() => {
-    const onVisibility = async () => {
+    const onVisibility = () => {
       if (conversionState.status !== ConversionStatus.CONVERTING) return;
+      // Nothing to pause or resume yet if the recorder has not been created -
+      // an interruption during the startup awaits (waiting for audio
+      // metadata, the canvas, or the cover image to load) would otherwise
+      // race with startConversion's own setup and risk calling play() twice.
+      if (!recorderRef.current) return;
 
       if (document.visibilityState === 'hidden') {
-        // Pause everything
         isPausedRef.current = true;
-        if (recorderRef.current?.state === 'recording') recorderRef.current.pause();
+        if (recorderRef.current.state === 'recording') recorderRef.current.pause();
         if (audioRef.current && !audioRef.current.paused) audioRef.current.pause();
         if (renderLoopRef.current) { cancelAnimationFrame(renderLoopRef.current); renderLoopRef.current = null; }
         setConversionState(prev => ({ ...prev, message: 'Paused — return to continue' }));
       } else if (document.visibilityState === 'visible' && isPausedRef.current) {
-        // Resume everything
-        isPausedRef.current = false;
-        if ('wakeLock' in navigator) {
-          try { wakeLockRef.current = await navigator.wakeLock.request('screen'); } catch {}
-        }
-        if (audioContextRef.current?.state === 'suspended') {
-          await audioContextRef.current.resume();
-        }
-        if (recorderRef.current?.state === 'paused') recorderRef.current.resume();
-        if (audioRef.current) {
-          try { await audioRef.current.play(); } catch {}
-        }
-        if (drawFnRef.current) drawFnRef.current();
+        void attemptResume();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [conversionState.status]);
+  }, [conversionState.status, attemptResume]);
 
   const handleImageSelect = useCallback((file: File) => {
     const error = validateFile(file, ACCEPTED_IMAGE_TYPES, 'Image');
@@ -114,24 +170,28 @@ const App: React.FC = () => {
     });
   }, []);
 
-  const stopRecording = useCallback(() => {
+  const stopRecording = useCallback((reason: 'natural' | 'cancelled') => {
     const state = recorderRef.current?.state;
-    if (state === 'recording' || state === 'paused') recorderRef.current!.stop();
+    if (state === 'recording' || state === 'paused') {
+      stopReasonRef.current = reason;
+      recorderRef.current!.stop();
+    }
     if (renderLoopRef.current) { cancelAnimationFrame(renderLoopRef.current); renderLoopRef.current = null; }
     if (wakeLockRef.current) { try { wakeLockRef.current.release(); } catch {} wakeLockRef.current = null; }
     isPausedRef.current = false;
+    setNeedsManualResume(false);
     drawFnRef.current = null;
   }, []);
 
   const cancelConversion = useCallback(() => {
-    stopRecording();
+    stopRecording('cancelled');
     if (audioRef.current) { audioRef.current.pause(); audioRef.current.currentTime = 0; }
     setConversionState({ status: ConversionStatus.IDLE, progress: 0, message: '' });
     vibrate(30);
   }, [stopRecording]);
 
   const resetAll = useCallback(() => {
-    stopRecording();
+    stopRecording('cancelled');
     if (audioRef.current) { audioRef.current.pause(); audioRef.current.currentTime = 0; }
     if (resultVideoUrl) URL.revokeObjectURL(resultVideoUrl);
     if (imageUrlRef.current) { URL.revokeObjectURL(imageUrlRef.current); imageUrlRef.current = null; }
@@ -152,6 +212,8 @@ const App: React.FC = () => {
 
     try {
       setConversionState({ status: ConversionStatus.CONVERTING, progress: 0, message: 'Preparing...' });
+      stopReasonRef.current = null;
+      setNeedsManualResume(false);
 
       if ('wakeLock' in navigator) {
         try { wakeLockRef.current = await navigator.wakeLock.request('screen'); } catch {}
@@ -265,6 +327,30 @@ const App: React.FC = () => {
       };
 
       recorder.onstop = () => {
+        const reason = stopReasonRef.current;
+        stopReasonRef.current = null;
+
+        if (reason === 'cancelled') {
+          // cancelConversion()/resetAll() already reset state to IDLE
+          // synchronously - this stop event is just the recorder catching up
+          // to that decision. Nothing to build, nothing to download.
+          return;
+        }
+
+        if (reason !== 'natural') {
+          // The recorder stopped on its own: a track ended, the OS tore down
+          // the media pipeline during a call, or some other interruption
+          // killed it outright. This is not a successful completion and must
+          // never be auto-downloaded or shown as one - an incomplete file
+          // silently labeled "Video Saved" would be worse than a clear error.
+          vibrate([100, 50, 100]);
+          setConversionState({
+            status: ConversionStatus.ERROR, progress: 0,
+            message: 'Recording stopped unexpectedly and could not be resumed. Please start again.'
+          });
+          return;
+        }
+
         const finalBlob = new Blob(chunks, { type: mimeType });
         const url = URL.createObjectURL(finalBlob);
         setResultVideoUrl(url);
@@ -301,7 +387,7 @@ const App: React.FC = () => {
         }
 
         if (audioRef.current.ended || (duration > 0 && time >= duration)) {
-          stopRecording();
+          stopRecording('natural');
           return;
         }
         renderLoopRef.current = requestAnimationFrame(draw);
@@ -524,9 +610,22 @@ const App: React.FC = () => {
                 </div>
 
                 <p className="text-xs text-center" style={{ color: 'rgba(100,116,139,0.8)' }}>
-                  {isPaused ? 'Return to this tab to resume' : 'Keep this tab open · Screen will stay on'}
+                  {isPaused
+                    ? (needsManualResume ? 'Tap Resume to continue' : 'Return to this tab to resume')
+                    : 'Keep this tab open · Screen will stay on'}
                 </p>
               </div>
+
+              {needsManualResume && (
+                <button
+                  onClick={() => { vibrate(15); void attemptResume(); }}
+                  className="w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.97] transition-transform focus-visible:outline-2 focus-visible:outline-indigo-500"
+                  style={{ background: 'rgba(217,119,6,0.15)', border: '1px solid rgba(251,191,36,0.3)', color: '#fcd34d' }}
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Resume
+                </button>
+              )}
 
               <button
                 onClick={cancelConversion}
