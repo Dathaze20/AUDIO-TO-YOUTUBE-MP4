@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Story → YouTube</title>
+  <style>
+    :root {
+      --bg: #0d0d14;
+      --surface: #16161f;
+      --border: #2a2a3a;
+      --accent: #7c6af7;
+      --accent-dim: #4a3fa0;
+      --text: #e8e8f0;
+      --muted: #888899;
+      --success: #4ade80;
+      --error: #f87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 15px;
+      min-height: 100vh;
+    }
+    .container { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+    h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; margin-bottom: 4px; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 28px; }
+    #url-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      word-break: break-all;
+      margin-bottom: 24px;
+      display: none;
+    }
+    #url-bar.visible { display: block; }
+
+    /* Two-column layout */
+    .layout { display: grid; grid-template-columns: 220px 1fr; gap: 24px; align-items: start; margin-bottom: 24px; }
+
+    #cover-preview {
+      width: 220px;
+      height: 124px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    #cover-preview img { width: 100%; height: 100%; object-fit: cover; display: none; }
+
+    .fields { display: flex; flex-direction: column; gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    input[type="text"], textarea {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    input[type="text"]:focus, textarea:focus { border-color: var(--accent); }
+    textarea { resize: vertical; min-height: 72px; font-family: inherit; }
+
+    /* Audio upload */
+    #audio-zone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      position: relative;
+      margin-bottom: 24px;
+    }
+    #audio-zone:hover, #audio-zone.has-file { border-color: var(--accent); background: rgba(124,106,247,0.05); }
+    #audio-zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+    #audio-zone .label { font-size: 14px; color: var(--muted); pointer-events: none; }
+    #audio-zone .label strong { color: var(--text); }
+    #audio-name { font-size: 13px; color: var(--accent); margin-top: 6px; display: none; }
+
+    /* Canvas */
+    #canvas {
+      display: none;
+      width: 100%;
+      max-width: 640px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      margin: 0 auto 24px;
+    }
+    #canvas.visible { display: block; }
+
+    /* Build button */
+    #build-btn {
+      display: block;
+      width: 100%;
+      padding: 14px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 600;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.2s, opacity 0.2s;
+      margin-bottom: 20px;
+    }
+    #build-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    #build-btn:not(:disabled):hover { background: #9080ff; }
+
+    /* Status */
+    #status-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 13px;
+      display: none;
+    }
+    #status-bar.visible { display: block; }
+    #status-text { margin-bottom: 8px; }
+    #progress-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+    #progress-fill { height: 100%; background: var(--accent); border-radius: 2px; width: 0%; transition: width 0.3s; }
+
+    /* Output */
+    #output {
+      display: none;
+      background: rgba(74,222,128,0.07);
+      border: 1px solid rgba(74,222,128,0.3);
+      border-radius: 10px;
+      padding: 20px 24px;
+      text-align: center;
+      margin-top: 20px;
+    }
+    #output.visible { display: block; }
+    .done-badge { font-size: 32px; font-weight: 800; color: var(--success); letter-spacing: 2px; margin-bottom: 10px; }
+    #yt-link {
+      display: inline-block;
+      color: var(--accent);
+      font-size: 14px;
+      word-break: break-all;
+      text-decoration: underline;
+    }
+
+    /* Error state */
+    #error-box {
+      display: none;
+      background: rgba(248,113,113,0.07);
+      border: 1px solid rgba(248,113,113,0.3);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 13px;
+      color: var(--error);
+      margin-top: 12px;
+    }
+    #error-box.visible { display: block; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>Story → YouTube</h1>
+  <p class="subtitle">Cover image + NotebookLM audio → private YouTube video</p>
+
+  <div id="url-bar"></div>
+
+  <div class="layout">
+    <div id="cover-preview">
+      <span id="cover-placeholder">No cover yet</span>
+      <img id="cover-img" alt="Story cover">
+    </div>
+    <div class="fields">
+      <label>Title
+        <input type="text" id="title-input" placeholder="Story title">
+      </label>
+      <label>Description
+        <textarea id="desc-input" placeholder="Story description"></textarea>
+      </label>
+      <label>Tags (comma-separated)
+        <input type="text" id="tags-input" placeholder="tag1, tag2, tag3">
+      </label>
+    </div>
+  </div>
+
+  <div id="audio-zone">
+    <input type="file" id="audio-input" accept="audio/*,video/*">
+    <div class="label"><strong>Choose NotebookLM audio</strong><br><span>MP3, WAV, M4A, AAC or any audio file</span></div>
+  </div>
+  <div id="audio-name"></div>
+
+  <canvas id="canvas" width="1280" height="720"></canvas>
+
+  <button id="build-btn" disabled>Build &amp; Upload to YouTube (private)</button>
+
+  <div id="status-bar">
+    <div id="status-text">Starting…</div>
+    <div id="progress-track"><div id="progress-fill"></div></div>
+  </div>
+
+  <div id="output">
+    <div class="done-badge">DONE</div>
+    <a id="yt-link" target="_blank" rel="noopener"></a>
+  </div>
+
+  <div id="error-box"></div>
+</div>
+<script src="page.js"></script>
+</body>
+</html>

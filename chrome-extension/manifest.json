@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Story to YouTube",
+  "version": "1.0.0",
+  "description": "Convert Medium/Substack stories + NotebookLM audio to private YouTube videos",
+  "permissions": ["identity", "storage"],
+  "host_permissions": [
+    "https://medium.com/*",
+    "https://*.medium.com/*",
+    "https://*.substack.com/*",
+    "https://www.googleapis.com/*",
+    "https://accounts.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Story to YouTube"
+  }
+}
