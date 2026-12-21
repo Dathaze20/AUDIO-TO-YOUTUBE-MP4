@@ -36,6 +36,63 @@ function vibrate(pattern: number | number[]) {
   try { navigator.vibrate?.(pattern); } catch {}
 }
 
+function drawEndCard(ctx: CanvasRenderingContext2D, img: HTMLImageElement) {
+  const W = 1280, H = 720;
+
+  // Black base then cover image faded to 22%
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, W, H);
+  const ratio = Math.max(W / img.width, H / img.height);
+  const iw = img.width * ratio;
+  const ih = img.height * ratio;
+  ctx.globalAlpha = 0.22;
+  ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2, iw, ih);
+  ctx.globalAlpha = 1;
+
+  // Dark overlay so text reads clearly
+  ctx.fillStyle = 'rgba(0,0,0,0.62)';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0,0,0,0.9)';
+  ctx.shadowBlur = 14;
+  const cx = W / 2;
+
+  // "Thanks for listening!"
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 80px system-ui,-apple-system,sans-serif';
+  ctx.fillText('Thanks for listening!', cx, 150);
+
+  // Accent divider
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(129,140,248,0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - 320, 220);
+  ctx.lineTo(cx + 320, 220);
+  ctx.stroke();
+  ctx.shadowBlur = 14;
+
+  // Medium block
+  ctx.fillStyle = 'rgba(255,255,255,0.72)';
+  ctx.font = '44px system-ui,-apple-system,sans-serif';
+  ctx.fillText('Read the full story on Medium', cx, 300);
+  ctx.fillStyle = '#818cf8';
+  ctx.font = 'bold 54px system-ui,-apple-system,sans-serif';
+  ctx.fillText('medium.com/@dathaze20', cx, 374);
+
+  // BMAC block
+  ctx.fillStyle = 'rgba(255,255,255,0.72)';
+  ctx.font = '44px system-ui,-apple-system,sans-serif';
+  ctx.fillText('Support Golden Gems', cx, 466);
+  ctx.fillStyle = '#fbbf24';
+  ctx.font = 'bold 50px system-ui,-apple-system,sans-serif';
+  ctx.fillText('buymeacoffee.com/dathaze20j', cx, 540);
+
+  ctx.shadowBlur = 0;
+}
+
 const App: React.FC = () => {
   const [image, setImage] = useState<FileState>({ file: null, previewUrl: null, name: '' });
   const [audio, setAudio] = useState<FileState>({ file: null, previewUrl: null, name: '' });
@@ -294,33 +351,59 @@ const App: React.FC = () => {
       };
 
       let lastUpdate = 0;
+      let phase: 'main' | 'endcard' = 'main';
+      let endCardStart = 0;
+
       const draw = () => {
         if (!ctx || !audioRef.current) return;
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, 1280, 720);
-        const ratio = Math.max(1280 / img.width, 720 / img.height);
-        const w = img.width * ratio;
-        const h = img.height * ratio;
-        ctx.drawImage(img, (1280 - w) / 2, (720 - h) / 2, w, h);
 
         const now = Date.now();
-        const time = audioRef.current.currentTime;
-        const duration = audioRef.current.duration;
 
-        if (now - lastUpdate > 200) {
-          const p = Math.floor((time / duration) * 100);
-          setConversionState(prev => ({
-            ...prev,
-            progress: isNaN(p) ? 0 : Math.min(99, p),
-            message: `${formatTime(time)} / ${formatTime(duration)}`
-          }));
-          lastUpdate = now;
+        if (phase === 'main') {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, 1280, 720);
+          const ratio = Math.max(1280 / img.width, 720 / img.height);
+          const w = img.width * ratio;
+          const h = img.height * ratio;
+          ctx.drawImage(img, (1280 - w) / 2, (720 - h) / 2, w, h);
+
+          const time = audioRef.current.currentTime;
+          const duration = audioRef.current.duration;
+
+          if (now - lastUpdate > 200) {
+            const p = Math.floor((time / duration) * 100);
+            setConversionState(prev => ({
+              ...prev,
+              progress: isNaN(p) ? 0 : Math.min(89, p),
+              message: `${formatTime(time)} / ${formatTime(duration)}`
+            }));
+            lastUpdate = now;
+          }
+
+          if (audioRef.current.ended || (duration > 0 && time >= duration)) {
+            phase = 'endcard';
+            endCardStart = performance.now();
+          }
+        } else {
+          const elapsed = (performance.now() - endCardStart) / 1000;
+
+          if (now - lastUpdate > 200) {
+            setConversionState(prev => ({
+              ...prev,
+              progress: Math.min(99, Math.floor(90 + (elapsed / 10) * 9)),
+              message: `End card — ${Math.ceil(Math.max(0, 10 - elapsed))}s`
+            }));
+            lastUpdate = now;
+          }
+
+          drawEndCard(ctx, img);
+
+          if (elapsed >= 10) {
+            stopRecording();
+            return;
+          }
         }
 
-        if (audioRef.current.ended || (duration > 0 && time >= duration)) {
-          stopRecording();
-          return;
-        }
         renderLoopRef.current = requestAnimationFrame(draw);
       };
 
